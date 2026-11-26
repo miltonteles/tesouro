@@ -1,0 +1,64 @@
+name: Atualizar JSON do Tesouro
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Seg a sex às 09h, 12h, 15h e 18h (horário de Brasília = UTC-3)
+    - cron: "0 12,16,20 * * 1-6"
+
+permissions:
+  contents: write
+
+jobs:
+  atualizar-dados:
+    runs-on: ubuntu-latest
+
+    env:
+      TARGET_URL: "https://www.tesourodireto.com.br/o/historico-rentabilidade/138?days=30"
+      OUTPUT_FILE: "dados/tesouro.json"
+
+    steps:
+      - name: Baixar repositorio
+        uses: actions/checkout@v4
+
+      - name: Buscar e validar JSON
+        run: |
+          mkdir -p "$(dirname "$OUTPUT_FILE")"
+
+          STATUS=$(curl -s -o tmp.json -w "%{http_code}" -L --compressed \
+            -H "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" \
+            -H "Accept: application/json, text/plain, */*" \
+            -H "Accept-Language: pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7" \
+            -H "Referer: https://www.tesourodireto.com.br/" \
+            -H "X-Requested-With: XMLHttpRequest" \
+            "$TARGET_URL")
+
+          echo "HTTP Status: $STATUS"
+
+          if [ "$STATUS" != "200" ]; then
+            echo "Erro: status HTTP diferente de 200. Abortando sem sobrescrever."
+            rm -f tmp.json
+            exit 1
+          fi
+
+          if ! jq empty tmp.json 2>/dev/null; then
+            echo "Erro: a resposta nao e um JSON valido. Abortando."
+            head -c 300 tmp.json
+            rm -f tmp.json
+            exit 1
+          fi
+
+          mv tmp.json "$OUTPUT_FILE"
+
+      - name: Salvar no repositorio se houve alteracao
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ -n "$(git status --porcelain "$OUTPUT_FILE")" ]; then
+            git add "$OUTPUT_FILE"
+            git commit -m "Atualiza dados JSON ($(date -u '+%Y-%m-%d %H:%M UTC'))"
+            git push
+          else
+            echo "Nenhuma alteracao detectada no JSON."
+          fi
