@@ -3,8 +3,8 @@ name: Atualizar JSON do Tesouro
 on:
   workflow_dispatch:
   schedule:
-    # Seg a sex às 09h, 12h, 15h e 18h (horário de Brasília = UTC-3)
-    - cron: "0 12,16,20 * * 1-6"
+    # Seg a sex às 09h23, 12h23, 15h23 e 18h23 (horário de Brasília = UTC-3)
+    - cron: "23 12,16,20 * * 1-6"
 
 permissions:
   contents: write
@@ -28,26 +28,54 @@ jobs:
       - name: Buscar e validar JSON
         run: |
           TMP_FILE="$RUNNER_TEMP/tesouro.json"
+          COOKIES_FILE="$RUNNER_TEMP/cookies.txt"
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+          SUCCESS=false
 
-          STATUS=$(curl -sS -o "$TMP_FILE" -w "%{http_code}" -L --compressed \
-            -H "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" \
-            -H "Accept: application/json, text/plain, */*" \
-            -H "Accept-Language: pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7" \
-            -H "Referer: https://www.tesourodireto.com.br/" \
-            -H "X-Requested-With: XMLHttpRequest" \
-            "$TARGET_URL")
+          for TENTATIVA in 1 2 3; do
+            rm -f "$TMP_FILE" "$COOKIES_FILE"
 
-          echo "HTTP Status: $STATUS"
+            # Visita a pagina inicial antes para obter cookies de sessao
+            curl -sS -L --compressed --max-time 20 -c "$COOKIES_FILE" -o /dev/null \
+              -H "User-Agent: $UA" \
+              -H "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" \
+              -H "Accept-Language: pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7" \
+              "https://www.tesourodireto.com.br/" || true
 
-          if [ "$STATUS" != "200" ]; then
-            echo "Erro: status HTTP diferente de 200. Abortando sem sobrescrever."
-            rm -f "$TMP_FILE"
-            exit 1
-          fi
+            STATUS=$(curl -sS -o "$TMP_FILE" -w "%{http_code}" -L --compressed --max-time 30 \
+              -b "$COOKIES_FILE" \
+              -H "User-Agent: $UA" \
+              -H "Accept: application/json, text/plain, */*" \
+              -H "Accept-Language: pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7" \
+              -H "Referer: https://www.tesourodireto.com.br/" \
+              -H "Origin: https://www.tesourodireto.com.br" \
+              -H "X-Requested-With: XMLHttpRequest" \
+              "$TARGET_URL" || true)
+            STATUS="${STATUS:-000}"
 
-          if ! jq empty "$TMP_FILE" 2>/dev/null; then
-            echo "Erro: a resposta nao e um JSON valido. Abortando."
-            head -c 300 "$TMP_FILE"
+            echo "Tentativa $TENTATIVA/3 - HTTP Status: $STATUS"
+
+            if [ "$STATUS" = "200" ] && jq empty "$TMP_FILE" 2>/dev/null; then
+              SUCCESS=true
+              break
+            fi
+
+            echo "Resposta invalida ou status diferente de 200."
+            if [ -s "$TMP_FILE" ]; then
+              head -c 300 "$TMP_FILE"
+              echo ""
+            fi
+
+            if [ "$TENTATIVA" -lt 3 ]; then
+              echo "Aguardando 15s antes de tentar novamente..."
+              sleep 15
+            fi
+          done
+
+          rm -f "$COOKIES_FILE"
+
+          if [ "$SUCCESS" != "true" ]; then
+            echo "Erro: todas as 3 tentativas falharam. Abortando sem sobrescrever."
             rm -f "$TMP_FILE"
             exit 1
           fi
