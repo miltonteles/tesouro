@@ -5,6 +5,7 @@ on:
   schedule:
     # Seg a sex às 09h23, 12h23, 15h23 e 18h23 (horário de Brasília = UTC-3)
     - cron: "23 12,16,20 * * 1-6"
+      timezone: "America/Sao_Paulo"
 
 permissions:
   contents: write
